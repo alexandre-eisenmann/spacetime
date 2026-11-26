@@ -1,10 +1,11 @@
-import {UserRound,BookOpen,Flag} from 'lucide-react';
+import {UserRound,BookOpen,Flag,ChevronLeft,ChevronRight} from 'lucide-react';
 import {markColors,isMoment,type Mark} from './data/marks';
 import type {SpanFilter} from './FilterMenu';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {formatYear,formatDate,type HistoricalDataset} from './domain/schema';
 import {spansInWindow} from './domain/selectors';
-import {spanStart,spanEnd,centeredWindow,windowCenter,hasFacet,packLanes,type Layout,type Facet} from './domain/timeline';
+import {spanStart,spanEnd,hasFacet,packLanes,type Layout,type Facet} from './domain/timeline';
+import {useTimeGestures,touchScreen} from './useTimeGestures';
 export const typeLabel=(kind:string)=>kind==='person-lifetime'?'Lifetime':kind==='campaign'?'Campaign':kind==='era'?'Story':'Period';
 type Span=HistoricalDataset['spans'][number];
 export function Timeline({data,layout,facets,marks,filter,showMarks,off,loading,loadError,colors,bounds,year,window,selected,storySpans,focused,onDate,onWindow,onSpan,onEvent}:{data:HistoricalDataset;layout:Layout;facets:Facet[];marks:Mark[];filter:SpanFilter;showMarks:boolean;off:string[];loading:boolean;loadError:string;colors:Record<string,string>;bounds:[number,number];year:number;window:[number,number];selected:string;storySpans?:string[];focused:boolean;onDate:(year:number)=>void;onWindow:(window:[number,number])=>void;onSpan:(id:string)=>void;onEvent:(id:string)=>void}){
@@ -56,48 +57,19 @@ export function Timeline({data,layout,facets,marks,filter,showMarks,off,loading,
  const markLaneCount=Math.max(1,...Object.values(markLanes).map(l=>l+1));
  const markTitle=(m:Mark)=>`${m.title} · ${isMoment(m)?formatDate(m.start):`${formatDate(m.start)} to ${formatDate(m.end)}`}${m.note?` · ${m.note}`:''}`;
  const marksLayer=marksInView.map(m=>{const a=x(m.start.earliest),b=x(m.end.latest);return <div key={m.id} className={`${isMoment(m)?'mark-line':'mark-band'}${activeMark===m.id?' active':''}`} style={{left:`${a}%`,...(isMoment(m)?{}:{width:`${Math.max(.2,b-a)}%`}),['--mark' as string]:markColors[m.category]}}/>});
- const root=useRef<HTMLElement>(null),view=useRef({start,end}),move=useRef(onWindow),carry=useRef(0);
- view.current={start,end};move.current=onWindow;
+ const root=useRef<HTMLElement>(null);
+ const {hold}=useTimeGestures(root,{window,bounds,onWindow,zone:'.stack-rows,.lane-group',track:'.stack-axis-track'});
  useEffect(()=>{
   const axis=root.current?.querySelector('.stack-axis-track');if(!axis)return;
   const ro=new ResizeObserver(([e])=>{if(e.contentRect.width)setTrackPx(e.contentRect.width)});ro.observe(axis);
   return ()=>ro.disconnect();
  },[]);
- useEffect(()=>{
-  const el=root.current;if(!el)return;
-  const onWheel=(e:WheelEvent)=>{
-   const track=el.querySelector('.stack-axis-track')?.getBoundingClientRect();if(!track?.width)return;
-   const {start,end}=view.current,span=end-start;
-   if(e.ctrlKey){
-    // Trackpad pinch arrives as ctrl+wheel; zoom around the centre line so the map's year holds still.
-    e.preventDefault();
-    const [s,t]=centeredWindow(windowCenter([start,end]),span*Math.exp(e.deltaY*0.01),bounds);
-    view.current={start:s,end:t};move.current([s,t]);
-    return;
-   }
-   const dx=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.shiftKey?e.deltaY:0;
-   if(!dx)return;
-   e.preventDefault();
-   pan(dx*span/track.width);
-  };
-  // Mouse drag pans like a map; a drag never counts as a click on a bar.
-  let drag:{x:number;moved:boolean}|undefined;
-  const onDown=(e:PointerEvent)=>{if(e.pointerType==='mouse'&&e.button===0&&(e.target as Element).closest('.stack-rows,.stack-axis-track'))drag={x:e.clientX,moved:false}};
-  const onMove=(e:PointerEvent)=>{
-   if(!drag)return;const track=el.querySelector('.stack-axis-track')?.getBoundingClientRect();if(!track?.width)return;
-   const dx=drag.x-e.clientX;if(!drag.moved&&Math.abs(dx)<4)return;
-   drag.moved=true;drag.x=e.clientX;el.classList.add('dragging');
-   pan(dx*(view.current.end-view.current.start)/track.width);
-  };
-  const onUp=()=>{if(drag?.moved)setTimeout(()=>el.classList.remove('dragging'));drag=undefined};
-  const onClick=(e:MouseEvent)=>{if(el.classList.contains('dragging')){e.stopPropagation();e.preventDefault()}};
-  el.addEventListener('wheel',onWheel,{passive:false});el.addEventListener('pointerdown',onDown);addEventListener('pointermove',onMove);addEventListener('pointerup',onUp);el.addEventListener('click',onClick,true);
-  return ()=>{el.removeEventListener('wheel',onWheel);el.removeEventListener('pointerdown',onDown);removeEventListener('pointermove',onMove);removeEventListener('pointerup',onUp);el.removeEventListener('click',onClick,true)};
- },[bounds[0],bounds[1]]);
- const pan=(years:number)=>{
-  carry.current+=years;const shift=Math.trunc(carry.current);if(!shift)return;carry.current-=shift;
-  const {start,end}=view.current,[s,t]=centeredWindow(windowCenter([start,end])+shift,end-start,bounds);
-  view.current={start:s,end:t};move.current([s,t]);
+ // Touch screens get an arrow at each edge of the timeline; holding one keeps time moving. A click that never pressed
+ // the arrow comes from the keyboard or a screen reader and takes one step.
+ const [held,setHeld]=useState(0);
+ const arrow=(direction:number)=>{
+  const back=direction<0,Icon=back?ChevronLeft:ChevronRight,label=back?'Travel back in time':'Travel forward in time';
+  return <button type="button" className={held===direction?'held':undefined} aria-label={label} title={`${label} · hold to keep going`} disabled={back?year<=bounds[0]:year>=bounds[1]} onPointerDown={e=>{if(e.button===0){setHeld(direction);hold(direction,()=>setHeld(0))}}} onClick={e=>{if(!e.detail)hold(direction)}} onContextMenu={e=>e.preventDefault()}><Icon size={24}/></button>;
  };
  const outside=<>{start<bounds[0]&&<div className="track-void" style={{left:0,width:`${x(bounds[0])}%`}}/>}{end>bounds[1]&&<div className="track-void" style={{left:`${x(bounds[1])}%`,right:0}}/>}</>;
  const pick=(p:Span)=>{onSpan(p.id);onDate(Math.max(spanStart(p),Math.min(spanEnd(p),year)))};
@@ -110,6 +82,7 @@ export function Timeline({data,layout,facets,marks,filter,showMarks,off,loading,
  <div className="stack-rows">{!!storyLanes.length&&<div className="lane-group"><div className="group-head"><BookOpen size={14} style={{color:'var(--muted)'}}/><span><strong>Stories</strong><small>{rows.length} on screen</small></span></div>{storyLanes.map((spans,i)=><div className="stack-row lane" key={`story-${storyNums[i]}`}>{track(<>{spans.map(p=>bar(p,p.title,'story'))}{width<=250&&data.events.filter(e=>spans.some(p=>e.spanIds[0]===p.id)&&e.date.latest>=start&&e.date.latest<=end).map(e=><button key={e.id} className="timeline-event" aria-label={`${e.title}, ${formatDate(e.date)}`} title={`${e.title} · ${formatDate(e.date)}`} style={{left:`${x(e.date.latest)}%`}} onClick={ev=>{ev.stopPropagation();onEvent(e.id)}}/>)}</>)}</div>)}</div>}
  {showPeople&&!!peopleLanes.length&&<div className="lane-group"><div className="group-head"><UserRound size={14} style={{color:'var(--muted)'}}/><span><strong>People</strong><small>{visiblePeople} shown</small>{(hiddenPeople>0||expanded)&&<button className="lane-more" title="Lanes are ordered by notability; zoom in to reveal more" onClick={()=>setExpanded(v=>!v)}>{expanded?'Show fewer':`+${hiddenPeople} more`}</button>}</span></div>{peopleLanes.map((spans,i)=><div className="stack-row lane" key={shownNums[i]}>{track(spans.map(p=>bar(p,p.title,`person${layout[p.id].living?' living':''}`)))}</div>)}</div>}
  {showPeople&&!people.length&&!!inView.some(s=>layout[s.id]?.facets.length)&&<p className="no-spans">No people with the selected facets in this window.</p>}
- {!inView.length&&<p className="no-spans">{loading?'Loading people for this period…':'Nothing here yet. Try another year or change the filter.'}</p>}</div></div>
- <div className="timeline-footer"><span>{formatYear(Math.max(start,bounds[0]))}</span><span>Drag or swipe to move through time · pinch to zoom · click to jump · the orange line is the year on the map{loadError?` · ${loadError}`:loading?' · loading people…':''}<br/>People: <a href="https://pantheon.world/" target="_blank" rel="noreferrer">Pantheon</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>) · dates: <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a> (CC0)</span><span>{formatYear(Math.min(end,bounds[1]))}</span></div></section>
+ {!inView.length&&<p className="no-spans">{loading?'Loading people for this period…':'Nothing here yet. Try another year or change the filter.'}</p>}</div>
+ <div className="time-holds">{arrow(-1)}{arrow(1)}</div></div>
+ <div className="timeline-footer"><span>{formatYear(Math.max(start,bounds[0]))}</span><span>{touchScreen?'Drag to move through time, or hold an arrow · pinch to zoom · tap to jump':'Drag or swipe to move through time · pinch to zoom · click to jump'} · the orange line is the year on the map{loadError?` · ${loadError}`:loading?' · loading people…':''}<br/>People: <a href="https://pantheon.world/" target="_blank" rel="noreferrer">Pantheon</a> (<a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>) · dates: <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a> (CC0)</span><span>{formatYear(Math.min(end,bounds[1]))}</span></div></section>
 }

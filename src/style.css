@@ -14,6 +14,8 @@
 }
 *{box-sizing:border-box}
 html,body{overscroll-behavior-x:none}
+/* Quick repeated taps on a control must not make a touch browser zoom the page; pinching the page still does. */
+html{touch-action:manipulation}
 body{margin:0}
 button,a,input,select{-webkit-tap-highlight-color:transparent}
 button{cursor:pointer;font:inherit;color:inherit;border:0;background:none}
@@ -57,6 +59,8 @@ main{max-width:1600px;margin:auto;padding:0 32px}
 
 /* Map */
 .atlas-shell{--pad:24px;--gutter:13px;--edge:calc(var(--pad) + var(--gutter));border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
+/* Clipping without becoming a scroll container lets the timeline's hold buttons stick to the screen. */
+@supports(overflow:clip){.atlas-shell{overflow:clip}}
 .map-stage{height:540px;position:relative;background:#c6dcea;--deck:28px}
 .map-canvas{isolation:isolate;position:absolute;inset:0;outline:3px solid transparent;outline-offset:-3px;transition:outline-color .2s}
 .map-canvas.is-engaged{outline-color:#2a56c666}
@@ -282,14 +286,23 @@ main{max-width:1600px;margin:auto;padding:0 32px}
 .timeline-footer>span:nth-child(2){text-align:center;line-height:1.6}
 .timeline-footer a{text-decoration:underline}
 
-/* Timeline gestures: horizontal drags belong to the timeline, vertical ones to the page. */
-.stacked-timeline .stack-rows,.stacked-timeline .stack-axis-track{touch-action:pan-y}
-/* Prevent native text highlighting before a timeline drag crosses its threshold. */
-.stacked-timeline .stack-rows,.stacked-timeline .stack-rows *,.stacked-timeline .stack-axis-track,.stacked-timeline .stack-axis-track *{-webkit-user-select:none;user-select:none}
+/* Timeline gestures: horizontal drags and pinches belong to the timeline, vertical drags to the page. */
+.stacked-timeline .stack-rows,.stacked-timeline .lane-group{touch-action:pan-y}
+/* Prevent native text highlighting before a timeline drag crosses its threshold, and the callout on a long press. */
+.stacked-timeline .stack-rows,.stacked-timeline .stack-rows *,.stacked-timeline .lane-group,.stacked-timeline .lane-group *{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .stacked-timeline.dragging,.stacked-timeline.dragging *{cursor:grabbing!important;user-select:none}
 /* During playback the timeline slides by the fraction of a year between whole-year renders; the centre line stays put. */
 .stack-track,.stack-axis-track{container-type:inline-size}
 .stack-track>*,.stack-axis-track>:not(.center-line),.marks-layer>i>*{translate:calc(var(--play-phase,0)*-100cqw) 0}
+
+/* Touch screens get an arrow at each edge of the timeline: hold one to keep travelling. They stay at the foot of the
+   screen, where thumbs rest on a tablet, for as long as the timeline runs on below it, and never leave the lanes. */
+.time-holds{display:none}
+@media(any-pointer:coarse){
+ .time-holds{position:absolute;inset:0 -12px;z-index:1;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+ .time-holds button{position:sticky;bottom:14px;pointer-events:auto;width:52px;height:52px;display:grid;place-items:center;border-radius:50%;background:#fffffff5;color:var(--ink);box-shadow:var(--shadow),0 0 0 1px var(--line-strong);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:scale .12s,background .12s,color .12s}
+ .time-holds button.held{scale:.92;background:var(--accent);color:#fff}
+}
 
 /* Events below the map */
 .events-section{margin-top:32px}
@@ -340,6 +353,8 @@ footer button{display:flex;align-items:center;gap:6px;font-weight:600;color:var(
  .topbar{padding:10px 12px;gap:10px 12px;min-height:0}
  .time-bar{padding:0 12px 8px}
  .atlas-shell{border:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);border-radius:0;box-shadow:none}
+ .time-holds{inset:0 -6px}
+ .time-holds button{width:46px;height:46px}
  .events-section{margin-top:24px;padding:0 12px}
  footer{margin:24px 12px 28px}
  .travel{gap:8px}
@@ -385,6 +400,62 @@ footer button{display:flex;align-items:center;gap:6px;font-weight:600;color:var(
  .atlas-search ul{max-height:300px}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+/* A small tablet held sideways is short: the map gives up height so the year ruler under it still fits on the first screen. */
+@media(pointer:coarse) and (min-width:601px){.map-stage{height:clamp(340px,calc(100svh - 206px),540px)}}
+/* On a map that short, the map buttons sit two by two to stay clear of the compare handle above them. */
+@media(pointer:coarse) and (min-width:601px) and (max-height:720px){
+ .map-controls{display:grid;grid-template-columns:auto auto}
+ .map-controls>span{display:none}
+}
+/* Touch screens: controls sized for a fingertip rather than a mouse pointer. */
+@media(pointer:coarse){
+ .text-button,.layer-button{min-height:44px}
+ .time-bar{gap:14px;padding-bottom:6px}
+ .transport-controls{gap:4px}
+ .transport-controls button{width:40px;height:40px}
+ .transport-controls .play{width:44px;height:44px;margin:0 4px}
+ .scrub-overview{height:44px}
+ .scrub-line{height:6px;border-radius:3px}
+ .scrub-window{top:-3px;height:12px;border-radius:6px}
+ .scrub-dot{width:17px;height:17px;margin:-8.5px 0 0 -8.5px}
+ .scrub-zoom{margin-left:8px}
+ .scrub-zoom button{width:44px;height:40px}
+ .filter-button{height:40px;padding:0 12px;font-size:14px}
+ .filter-head button{padding:10px;margin:-6px}
+ .filter-panel h4 button{padding:8px 10px}
+ .filter-segments button{padding:11px 8px;font-size:14px}
+ .filter-check,.layer-panel label{min-height:40px}
+ .layer-panel label{margin-top:6px}
+ .filter-check input,.layer-panel input{width:22px;height:22px}
+ .filter-facets{gap:8px}
+ .filter-facets button{padding:9px 13px;font-size:14px}
+ .atlas-search li{padding:12px}
+ .map-controls button{padding:13px}
+ .card-toggle{margin:-10px -10px -10px 0;padding:10px}
+ .story-card button{margin-top:4px;padding:8px 0}
+ .story-card .card-toggle{margin:-10px -10px -10px 0;padding:10px}
+ .story-event-nav button,.story-card .card-playback button{margin:0;padding:10px 4px;font-size:13px}
+ .card-dot-guide summary{padding:8px 0}
+ .compare-handle{height:48px;min-width:48px}
+ .compare-chip{top:calc(50% - 78px);height:40px;font-size:15px}
+ .compare-chip button{padding:9px}
+ /* Text set under 16px makes iOS zoom the page when the field takes focus. */
+ .compare-chip input,.compare-chip select,.year-jump select,.event-picker select,.card-playback select{font-size:16px}
+ .polity-popup .maplibregl-popup-content{padding-right:44px}
+ .polity-popup .maplibregl-popup-close-button{font-size:24px;padding:6px 13px}
+ .event-pin::after,.place-pin::after{content:'';position:absolute;inset:-12px}
+ /* Timeline bars a finger can pick out from the lanes above and below. */
+ .stack-row.lane{min-height:30px}
+ .stack-row.lane .span-bar{top:3px;height:24px}
+ .stack-row.lane .span-bar span{line-height:24px}
+ .stack-row.lane .span-bar.person{border-radius:12px}
+ .stack-row.lane .timeline-event{top:8px;width:14px;height:14px}
+ .timeline-event::after{content:'';position:absolute;inset:-9px}
+ .group-head .lane-more{margin:-10px -8px;padding:10px 8px;font-size:13px}
+ .close{padding:10px}
+ footer button{padding:10px 0}
+}
 
 /* Keep information above all map markers; canvas isolation keeps page controls above the map. */
 .map-canvas .maplibregl-popup{z-index:10}

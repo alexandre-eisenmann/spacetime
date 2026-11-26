@@ -1,61 +1,22 @@
 import {useEffect,useRef,useState,type KeyboardEvent,type PointerEvent,type ReactNode} from 'react';
 import {Minus,Plus} from 'lucide-react';
 import {formatYear} from './domain/schema';
-import {centeredWindow,windowCenter} from './domain/timeline';
+import {centeredWindow} from './domain/timeline';
+import {useTimeGestures} from './useTimeGestures';
 
 const steps=[1,2,5,10,20,25,50,100,200,250,500,1000,2000];
 const LABEL_GAP=96;
 const capture=(e:PointerEvent<HTMLElement>)=>{try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}};
-const reduceMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Time control under the map. The ruler shares the timeline's window, so both always show the same year and zoom.
 export function MapScrubber({year,note,window,bounds,onWindow,onDate,children}:{year:number;note:string;window:[number,number];bounds:[number,number];onWindow:(window:[number,number])=>void;onDate:(year:number)=>void;children?:ReactNode}){
  const [start,end]=window,width=end-start;
  const tape=useRef<HTMLDivElement>(null),[tapePx,setTapePx]=useState(600);
- const view=useRef(window),move=useRef(onWindow);view.current=window;move.current=onWindow;
- const carry=useRef(0),fling=useRef(0);
  useEffect(()=>{const el=tape.current;if(!el)return;const ro=new ResizeObserver(([e])=>{if(e.contentRect.width)setTapePx(e.contentRect.width)});ro.observe(el);return ()=>ro.disconnect()},[]);
- useEffect(()=>()=>cancelAnimationFrame(fling.current),[]);
- const pan=(years:number)=>{
-  carry.current+=years;const shift=Math.trunc(carry.current);if(!shift)return false;carry.current-=shift;
-  const [a,b]=view.current,next=centeredWindow(windowCenter([a,b])+shift,b-a,bounds);
-  const moved=next[0]!==a;view.current=next;move.current(next);return moved;
- };
-
- // Dragging the ruler moves time under the fixed needle; a quick flick keeps gliding and slows down.
- const drag=useRef<{x:number;t:number;v:number;moved:boolean;id:number}|null>(null);
- const onTapeDown=(e:PointerEvent<HTMLDivElement>)=>{
-  if(e.button!==0)return;cancelAnimationFrame(fling.current);carry.current=0;
-  drag.current={x:e.clientX,t:e.timeStamp,v:0,moved:false,id:e.pointerId};
- };
- const onTapeMove=(e:PointerEvent<HTMLDivElement>)=>{
-  const d=drag.current;if(!d||d.id!==e.pointerId)return;
-  const dx=d.x-e.clientX;if(!d.moved&&Math.abs(dx)<4)return;
-  if(!d.moved){d.moved=true;capture(e)}
-  const years=dx*(view.current[1]-view.current[0])/tapePx,dt=Math.max(1,e.timeStamp-d.t);
-  d.v=d.v*.6+years/dt*.4;d.x=e.clientX;d.t=e.timeStamp;pan(years);
- };
- const onTapeUp=(e:PointerEvent<HTMLDivElement>)=>{
-  const d=drag.current;drag.current=null;if(!d||d.id!==e.pointerId)return;
-  if(!d.moved){const r=e.currentTarget.getBoundingClientRect();onDate(Math.round(start+(e.clientX-r.left)/r.width*width));return}
-  let v=d.v,prev=performance.now();
-  if(reduceMotion()||Math.abs(v)*tapePx/width<.25||e.timeStamp-d.t>80)return;
-  const glide=(t:number)=>{const dt=Math.min(32,t-prev);prev=t;v*=Math.pow(.994,dt);if(!pan(v*dt)||Math.abs(v)*tapePx/width<.02)return;fling.current=requestAnimationFrame(glide)};
-  fling.current=requestAnimationFrame(glide);
- };
-
- // Two-finger horizontal swipes move time; pinch zooms like the timeline. Vertical scrolling stays with the page.
+ // Dragging the ruler moves time under the fixed needle and pinching zooms it, like the timeline below; a tap jumps.
+ // Vertical scrolling stays with the page.
  const root=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-  const el=root.current;if(!el)return;
-  const onWheel=(e:WheelEvent)=>{
-   const [a,b]=view.current,span=b-a;
-   if(e.ctrlKey){e.preventDefault();const next=centeredWindow(windowCenter([a,b]),span*Math.exp(e.deltaY*.01),bounds);view.current=next;move.current(next);return}
-   const dx=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.shiftKey?e.deltaY:0;if(!dx)return;
-   e.preventDefault();cancelAnimationFrame(fling.current);pan(dx*span/(tape.current?.clientWidth||600));
-  };
-  el.addEventListener('wheel',onWheel,{passive:false});return ()=>el.removeEventListener('wheel',onWheel);
- },[bounds[0],bounds[1]]);
+ useTimeGestures(root,{window,bounds,onWindow,zone:'.scrub-tape',track:'.scrub-tape'});
 
  const keys=(e:KeyboardEvent)=>{
   const page=Math.max(1,Math.round(width/10));
@@ -76,7 +37,7 @@ export function MapScrubber({year,note,window,bounds,onWindow,onDate,children}:{
 
  return <div ref={root} className="map-scrubber">
   <div className="scrub-year"><strong aria-hidden="true">{formatYear(year)}</strong><span aria-hidden="true">{note}</span>{children}</div>
-  <div className="scrub-tape" ref={tape} role="slider" tabIndex={0} aria-label="Year on the map" aria-valuemin={bounds[0]} aria-valuemax={bounds[1]} aria-valuenow={year} aria-valuetext={formatYear(year)} onKeyDown={keys} onPointerDown={onTapeDown} onPointerMove={onTapeMove} onPointerUp={onTapeUp} onPointerCancel={()=>{drag.current=null}}>
+  <div className="scrub-tape" ref={tape} role="slider" tabIndex={0} aria-label="Year on the map" aria-valuemin={bounds[0]} aria-valuemax={bounds[1]} aria-valuenow={year} aria-valuetext={formatYear(year)} onKeyDown={keys} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();onDate(Math.round(start+(e.clientX-r.left)/r.width*width))}}>
    {voidLeft>0&&<div className="scrub-void" style={{left:0,width:`${voidLeft}%`}}/>}
    {voidRight>0&&<div className="scrub-void" style={{right:0,width:`${voidRight}%`}}/>}
    {ticks.map(t=><span key={t.y} className={t.major?'major':''} style={{left:`${x(t.y)}%`}}>{t.major&&<em>{formatYear(t.y)}</em>}</span>)}
